@@ -374,7 +374,7 @@ func (r *replyReq) normalize() error {
 		}
 	}
 	if r.ID != "" && !validClientID(r.ID) {
-		return httpError{400, "id must be 8 to 64 letters and digits"}
+		return httpError{400, "id must be 8 to 64 letters, digits and hyphens"}
 	}
 	return nil
 }

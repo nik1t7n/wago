@@ -288,3 +288,19 @@ func TestMediaCache(t *testing.T) {
 		t.Fatal("media op", got)
 	}
 }
+
+func TestValidClientID(t *testing.T) {
+	for id, want := range map[string]bool{
+		"3EB0A1B2C3D4E5F6":                     true,
+		"0f8d6c1e9b2a4c3d8e7f6a5b4c3d2e1f":     true,
+		"6f1c2b9e-3d4a-4f7b-9c8e-1a2b3c4d5e6f": true, // crypto.randomUUID() from a WAHA client
+		"short":                                false,
+		"has_underscore_id":                    false, // would break <fromMe>_<chat>_<id>
+		"has space in it":                      false,
+		"dotted.id.value":                      false,
+	} {
+		if got := validClientID(id); got != want {
+			t.Errorf("validClientID(%q) = %v, want %v", id, got, want)
+		}
+	}
+}

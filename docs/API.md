@@ -118,7 +118,7 @@ All need `sending: true` in the session config (403 otherwise) and a connected s
 follow WAHA: `session`, `chatId` (a chat id, a phone number or `+<number>`) and the fields below. Each send answers
 201 with the sent message in the same form as reads; it is in the mirror and on the WebSocket at once.
 
-Every send takes `id`, the client's own message id (8-64 letters and digits). WhatsApp uses it, the echo
+Every send takes `id`, the client's own message id (8-64 letters, digits and hyphens, so a UUID works). WhatsApp uses it, the echo
 `message.any` carries it, and a repeat with the same `id` returns the stored message without sending again, so a
 client may retry safely after a timeout.
 

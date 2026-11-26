@@ -195,13 +195,15 @@ func (s *Session) sendID(ctx context.Context, c waConn, to types.JID, msg *waE2E
 	return map[string]any{"id": resp.ID, "timestamp": resp.Timestamp.Unix()}, nil
 }
 
-// validClientID: a message id a client may choose; WhatsApp's own ids are uppercase hex of this length.
+// validClientID: a message id a client may choose. WhatsApp's own ids are uppercase hex, but its server takes any
+// short ASCII id, and WAHA clients commonly send UUIDs (with hyphens), which WAHA passed through and WhatsApp
+// delivered. An underscore is refused: it separates the parts of a WAHA message id (<fromMe>_<chat>_<id>).
 func validClientID(id string) bool {
 	if len(id) < 8 || len(id) > 64 {
 		return false
 	}
 	for _, r := range id {
-		if !(r >= '0' && r <= '9' || r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z') {
+		if !(r >= '0' && r <= '9' || r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z' || r == '-') {
 			return false
 		}
 	}

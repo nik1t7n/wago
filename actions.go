@@ -126,7 +126,7 @@ func (mg *Manager) actionRoutes() {
 			}
 			if req.ID != "" {
 				if !validClientID(req.ID) {
-					return nil, httpError{400, "id must be 8 to 64 letters and digits"}
+					return nil, httpError{400, "id must be 8 to 64 letters, digits and hyphens"}
 				}
 				// a retry after a timeout or a lost answer: the message is already ours in the mirror, return it
 				if prev, err := s.message(ctx, chatID(to), req.ID); err == nil && prev["fromMe"] == true {
