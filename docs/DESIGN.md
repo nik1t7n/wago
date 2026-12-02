@@ -94,6 +94,16 @@ jumps to the next due time, would be exact but cannot include the agent's real l
 replay should show. The scaled clock keeps the agent real; the trade-off is that scheduling noise is magnified by
 the speed, documented in [AGENT-LAYER.md](AGENT-LAYER.md).
 
+## Erasing a session keeps the session
+
+A business number changes hands: an employee leaves and the number goes to someone else, or a personal phone was
+linked and must be replaced by a work one. The services around WaGo know the session by its name (routing, webhooks,
+reports), so `erase` deletes what the session stored and unlinks the phone but keeps the name and the config.
+`DELETE` stays as it was (the mirror is kept, a deliberate safety for an accidental delete); `erase` is the explicit
+"forget this phone" and cannot be undone. Rejected: deleting and recreating the session, which loses the config and
+leaves a window where webhooks for the name fail; a flag on `logout`, which would make an everyday unlink one
+parameter away from deleting history.
+
 ## Testing
 
 - `go test -race -tags sqlite_fts5 .` runs everything on a synthetic mirror (no account needed): the WAHA contract,

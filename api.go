@@ -276,6 +276,14 @@ func (mg *Manager) routes() {
 		}
 		return ok(w, map[string]any{"deleted": s.Name, "mirror_kept": s.mirrorFor(s.cfg())})
 	}))
+	rt.add("POST", "/api/sessions/{session}/erase", with(func(w http.ResponseWriter, r *http.Request, s *Session, _ params) error {
+		ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+		defer cancel()
+		if err := mg.erase(ctx, s); err != nil {
+			return err
+		}
+		return ok(w, s.info(byKey(r)))
+	}))
 	for _, act := range []string{"start", "stop", "restart", "logout"} {
 		act := act
 		rt.add("POST", "/api/sessions/{session}/"+act, with(func(w http.ResponseWriter, r *http.Request, s *Session, _ params) error {

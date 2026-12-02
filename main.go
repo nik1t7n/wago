@@ -171,6 +171,37 @@ func (mg *Manager) remove(s *Session) error {
 	return mg.save()
 }
 
+// erase gives a session back empty, for a number that changes hands: the phone is unlinked on WhatsApp when it still
+// is, and everything the session stored (its mirror, agent state and media) is deleted. The name and the config stay,
+// so the next phone links into the same session and the services that know its name keep working.
+func (mg *Manager) erase(ctx context.Context, s *Session) error {
+	if err := s.Logout(ctx); err != nil {
+		// the phone may have removed the device already; the local login goes anyway
+		log.Printf("session %s: unlink before erase: %v", s.Name, err)
+		s.forgetDevice()
+	}
+	mirror := s.mirrorFor(s.cfg())
+	paths := []string{mirror, filepath.Join(s.dir, "agent.sqlite3")}
+	// a read between closing and deleting may reopen the mirror: close and delete until nothing is left open
+	for range 2 {
+		s.close()
+		for _, p := range paths {
+			for _, suffix := range []string{"", "-wal", "-shm"} {
+				if err := os.Remove(p + suffix); err != nil && !errors.Is(err, os.ErrNotExist) {
+					return err
+				}
+			}
+		}
+		if err := os.RemoveAll(filepath.Join(s.dir, "files")); err != nil {
+			return err
+		}
+	}
+	s.configure(s.cfg()) // webhooks and the agent layer come back for the next phone
+	s.Autostart = false
+	log.Printf("session %s: erased", s.Name)
+	return mg.save()
+}
+
 func (mg *Manager) save() error {
 	var out []savedSession
 	for _, s := range mg.list() {

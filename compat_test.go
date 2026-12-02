@@ -2,9 +2,11 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -244,5 +246,45 @@ func TestContactOfAnyNumber(t *testing.T) {
 		if _, ok := x["pushname"]; !ok {
 			t.Fatal("every listed contact carries pushname", x)
 		}
+	}
+}
+
+// Erasing a session unlinks it and deletes what it stored, and keeps the session itself for the next phone.
+func TestEraseKeepsSessionDeletesData(t *testing.T) {
+	mg, srv := testManager(t)
+	mg.devFake = true
+	var out map[string]any
+	if code := post(t, srv, "POST", "/api/sessions", map[string]any{"name": "probe-2", "start": true, "config": map[string]any{"sending": true}}, &out); code != 201 {
+		t.Fatal("create", code, out)
+	}
+	if code := post(t, srv, "POST", "/api/probe-2/dev/incoming", map[string]any{"chatId": "996700000002@c.us", "text": "hi"}, &out); code != 200 && code != 201 {
+		t.Fatal("dev/incoming", code, out)
+	}
+	var chats []map[string]any
+	deadline := time.Now().Add(3 * time.Second)
+	for len(chats) == 0 && time.Now().Before(deadline) {
+		get(t, srv, "/api/probe-2/chats", "secret", &chats)
+		time.Sleep(20 * time.Millisecond)
+	}
+	if len(chats) == 0 {
+		t.Fatal("the stand-in message never reached the mirror")
+	}
+	s := mg.get("probe-2")
+	mirror := s.mirrorFor(s.cfg())
+	if code := post(t, srv, "POST", "/api/sessions/probe-2/erase", nil, &out); code != 200 {
+		t.Fatal("erase", code, out)
+	}
+	if mg.get("probe-2") == nil || out["status"] != StatusStopped {
+		t.Fatal("the session stays, stopped", out)
+	}
+	if _, err := os.Stat(mirror); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("the mirror file must be gone", err)
+	}
+	chats = nil
+	if code := get(t, srv, "/api/probe-2/chats", "secret", &chats); code != 200 || len(chats) != 0 {
+		t.Fatal("an erased session has no chats", code, chats)
+	}
+	if code := post(t, srv, "POST", "/api/sessions/probe-2/start", nil, &out); code != 200 || out["status"] != StatusWorking {
+		t.Fatal("the next phone links into the same session", code, out)
 	}
 }

@@ -4,6 +4,13 @@ WaGo follows [semantic versioning](https://semver.org). The REST API has its own
 returns both): within API version 1, routes, fields and events are only added, never removed or renamed. A change
 that breaks a client gets a new API version and a note here.
 
+## Unreleased (API 1)
+
+- `POST /api/sessions/{s}/erase` empties a session for a number that changes hands: the device is unlinked and the
+  mirror, agent state and media are deleted, while the session, its name and its config stay for the next phone.
+  `DELETE` keeps the mirror on purpose, so until now a former employee's chats stayed on the server.
+- Client message ids may contain hyphens.
+
 ## 0.2.0 - 2026-11-24 (API 1)
 
 The agent layer.

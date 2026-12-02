@@ -36,6 +36,7 @@ A session is one linked WhatsApp account with its own mirror (SQLite history). `
 | `PUT /api/sessions/{s}` | replace config `{config}`; applied live, the connection is not dropped |
 | `DELETE /api/sessions/{s}` | unlink and delete (the mirror file is kept) |
 | `POST /api/sessions/{s}/start\|stop\|restart\|logout` | lifecycle; `logout` unlinks the device |
+| `POST /api/sessions/{s}/erase` | a number that changes hands: unlink the device and delete the mirror, agent state and media; the session and its config stay, stopped, for the next phone |
 | `GET /api/sessions/{s}/me` | the linked account |
 | `GET /api/{s}/auth/qr` | QR as PNG; JSON `{mimetype, data}` with `Accept: application/json`; `?format=raw` gives the code |
 | `POST /api/{s}/auth/request-code` | pairing code by phone number `{phoneNumber}` |
