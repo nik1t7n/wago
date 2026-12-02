@@ -6,6 +6,8 @@ that breaks a client gets a new API version and a note here.
 
 ## Unreleased (API 1)
 
+- Pairing by phone number works: the companion name sent to WhatsApp is "Chrome (Linux)". WhatsApp accepts only "Browser (OS)" with a real OS and refused "Chrome (WaGo)" with 400 on every code request.
+
 - `POST /api/sessions/{s}/erase` empties a session for a number that changes hands: the device is unlinked and the
   mirror, agent state and media are deleted, while the session, its name and its config stay for the next phone.
   `DELETE` keeps the mirror on purpose, so until now a former employee's chats stayed on the server.

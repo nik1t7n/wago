@@ -247,7 +247,9 @@ func (s *Session) PairCode(ctx context.Context, phone string) (string, error) {
 		return "", errors.New("session has no WhatsApp connection to pair")
 	}
 	phone = strings.TrimLeft(phone, "+ ")
-	return cli.PairPhone(ctx, phone, true, whatsmeow.PairClientChrome, "Chrome (WaGo)")
+	// WhatsApp checks the companion name: "Browser (OS)" with a real browser and OS, anything else is a 400 bad-request
+	// (whatsmeow pair-code.go); "Chrome (WaGo)" was refused on every code request from 24.11 to 02.12.2026.
+	return cli.PairPhone(ctx, phone, true, whatsmeow.PairClientChrome, "Chrome (Linux)")
 }
 
 func (s *Session) Stop() {
