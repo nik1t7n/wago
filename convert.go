@@ -92,7 +92,8 @@ func text(m *waE2E.Message) string {
 	case m.Conversation != nil:
 		return m.GetConversation()
 	case m.ExtendedTextMessage != nil:
-		return m.GetExtendedTextMessage().GetText()
+		e := m.GetExtendedTextMessage()
+		return withPreview(e.GetText(), e.GetTitle(), e.GetDescription())
 	case m.ImageMessage != nil:
 		return m.GetImageMessage().GetCaption()
 	case m.VideoMessage != nil:
@@ -139,6 +140,8 @@ func text(m *waE2E.Message) string {
 	case m.ProductMessage != nil:
 		p := m.GetProductMessage().GetProduct()
 		return join(p.GetTitle(), p.GetDescription())
+	case m.OrderMessage != nil:
+		return orderText(m.GetOrderMessage(), nil)
 	}
 	if p := poll(m); p != nil {
 		opts := []string{p.GetName()}
@@ -148,6 +151,19 @@ func text(m *waE2E.Message) string {
 		return join(opts...)
 	}
 	return ""
+}
+
+// withPreview adds the link preview card (page title and description) that the person sees under a link: often the
+// card holds the facts and the text is only the URL (an Instagram profile's follower count, a product's name).
+// Parts the text already contains are not repeated.
+func withPreview(body string, parts ...string) string {
+	out := []string{body}
+	for _, p := range parts {
+		if p = strings.TrimSpace(p); p != "" && !strings.Contains(body, p) {
+			out = append(out, p)
+		}
+	}
+	return join(out...)
 }
 
 func poll(m *waE2E.Message) *waE2E.PollCreationMessage {

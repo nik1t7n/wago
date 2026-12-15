@@ -540,6 +540,11 @@ func (s *Session) onMessage(evt *events.Message) {
 		return
 	}
 	c := convertMessage(evt, s, s.learn)
+	if o := evt.Message.GetOrderMessage(); o != nil && c.Row != nil && !c.Row.FromMe {
+		if d := s.orderDetails(o); d != nil {
+			c.Row.Body = orderText(o, d)
+		}
+	}
 	if c.Row != nil {
 		m.Push(Op{Rows: []Row{*c.Row}})
 	}
