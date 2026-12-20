@@ -6,6 +6,9 @@ that breaks a client gets a new API version and a note here.
 
 ## Unreleased (API 1)
 
+- A cart from the WhatsApp catalogue lists its items again: names and quantities, and prices when the shop shows them.
+  WhatsApp retired the request WaGo asked (501 on every cart), so it now makes the one WhatsApp Web makes. When WhatsApp
+  does not answer within 5 seconds, the cart keeps its short text, as before.
 - Pairing by phone number works: the companion name sent to WhatsApp is "Chrome (Linux)". WhatsApp accepts only "Browser (OS)" with a real OS and refused "Chrome (WaGo)" with 400 on every code request.
 
 - `POST /api/sessions/{s}/erase` empties a session for a number that changes hands: the device is unlinked and the

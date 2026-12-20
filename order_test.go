@@ -1,7 +1,13 @@
 package main
 
 import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
+	"time"
 
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/types"
@@ -61,6 +67,93 @@ func TestOrder(t *testing.T) {
 			t.Fatalf("%q", got)
 		}
 	})
+}
+
+func TestOrderQuery(t *testing.T) {
+	ask := func(t *testing.T, handler http.HandlerFunc) (*types.OrderDetails, error) {
+		srv := httptest.NewServer(handler)
+		defer srv.Close()
+		was := orderQueryURL
+		orderQueryURL = srv.URL
+		defer func() { orderQueryURL = was }()
+		ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+		defer cancel()
+		return queryOrder(ctx, "77@lid", "9001", "secret-token")
+	}
+	answer := func(status int, body string) http.HandlerFunc {
+		return func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(status); _, _ = w.Write([]byte(body)) }
+	}
+	order := func(products, prices string) string {
+		return `{"data":{"xwa_checkout_get_order_info":{"order":{"creation_time_stamp":1,"products":[` + products +
+			`],"price_details":` + prices + `}}}}`
+	}
+	hidden := `{"subtotal_amount":null,"currency":null,"total_amount":null}`
+
+	t.Run("the query names the seller, the cart and its token; a shop without prices still lists its items", func(t *testing.T) {
+		var sent struct {
+			Doc       string `json:"doc_id"`
+			Variables struct {
+				Request struct {
+					Order struct {
+						Jid, ID string
+						Token   struct {
+							Value string `json:"sensitive_string_value"`
+						}
+					}
+				}
+			}
+		}
+		d, err := ask(t, func(w http.ResponseWriter, r *http.Request) {
+			_ = json.NewDecoder(r.Body).Decode(&sent)
+			answer(200, order(`{"id":"1","name":"Манты, 900 г","price":null,"currency":null,"variant_info":{"variant_properties":[]},"quantity":1},
+				{"id":"2","name":"Пельмени 450 г","price":null,"currency":null,"variant_info":null,"quantity":2}`, hidden))(w, r)
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if o := sent.Variables.Request.Order; sent.Doc != orderQueryDoc || o.Jid != "77@lid" || o.ID != "9001" || o.Token.Value != "secret-token" {
+			t.Fatalf("%+v", sent)
+		}
+		want := "Cart from the WhatsApp catalogue: 3 items\n- Манты, 900 г\n- Пельмени 450 г × 2"
+		if got := orderText(&waE2E.OrderMessage{ItemCount: proto.Int32(3)}, d); got != want {
+			t.Fatalf("%q", got)
+		}
+	})
+
+	t.Run("prices and variants come through, an unknown variant costs nothing", func(t *testing.T) {
+		d, err := ask(t, answer(200, order(`{"name":"Котлеты","price":"350000","currency":"KGS","quantity":2,
+			"variant_info":{"variant_properties":[{"name":"вес","value":"1 кг"},"острые",7]}},{"name":"Пельмени","price":550500,"currency":"KGS","quantity":1}`,
+			`{"subtotal_amount":"1250500","currency":"KGS","total_amount":1250500}`)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := "Cart from the WhatsApp catalogue: 3 items, total 1250.5 KGS\n- Котлеты (вес: 1 кг, острые) × 2, 350 KGS\n- Пельмени, 550.5 KGS\nNote: без лука"
+		if got := orderText(cart(), d); got != want {
+			t.Fatalf("%q", got)
+		}
+	})
+
+	t.Run("a list shorter than the cart says so", func(t *testing.T) {
+		got := orderText(&waE2E.OrderMessage{ItemCount: proto.Int32(89)}, &types.OrderDetails{Products: []types.OrderProduct{{Name: "Манты", Quantity: 1}}})
+		if want := "Cart from the WhatsApp catalogue: 89 items\n- Манты\nThe list is incomplete: 88 more items are not shown"; got != want {
+			t.Fatalf("%q", got)
+		}
+	})
+
+	for name, h := range map[string]http.HandlerFunc{
+		"refused":    answer(200, `{"data":{"xwa_checkout_get_order_info":null},"errors":[{"message":"bad secret-token","code":1675030}]}`),
+		"down":       answer(503, "secret-token"),
+		"other":      answer(200, "<html>secret-token"),
+		"empty":      answer(200, order("", hidden)),
+		"no answer ": func(_ http.ResponseWriter, r *http.Request) { <-time.After(600 * time.Millisecond) },
+	} {
+		t.Run("no items, no token in the log: "+name, func(t *testing.T) {
+			d, err := ask(t, h)
+			if d != nil || err == nil || strings.Contains(err.Error(), "secret-token") {
+				t.Fatalf("%v %v", d, err)
+			}
+		})
+	}
 }
 
 func TestLinkPreview(t *testing.T) {
