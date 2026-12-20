@@ -1,9 +1,14 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"log"
+	"net/http"
 	"strconv"
 	"strings"
 	"time"
@@ -18,7 +23,7 @@ import (
 // 01-15.12.2026 46 carts in 39 chats were dropped, the customer asked «сколько будет?» and the agent asked back what
 // they wanted. orderText makes the card readable; Session.orderDetails fetches the items for the seller's own number.
 
-const orderDetailsTimeout = 10 * time.Second
+const orderDetailsTimeout = 5 * time.Second
 
 // orderText is what the person reads on the cart card: the items when the order details are at hand, otherwise what
 // the message itself carries (item count, total, the buyer's note).
@@ -30,12 +35,12 @@ func orderText(o *waE2E.OrderMessage, d *types.OrderDetails) string {
 		head += " «" + t + "»"
 	}
 	var facts []string
-	count := int(o.GetItemCount())
+	count, listed := int(o.GetItemCount()), 0
 	if d != nil && len(d.Products) > 0 {
-		count = 0
 		for _, p := range d.Products {
-			count += max(p.Quantity, 1)
+			listed += max(p.Quantity, 1)
 		}
+		count = max(count, listed)
 	}
 	if count > 0 {
 		facts = append(facts, plural(count, "item", "items"))
@@ -65,6 +70,10 @@ func orderText(o *waE2E.OrderMessage, d *types.OrderDetails) string {
 				line += ", " + amount1000(p.Price*1000/scale, cur)
 			}
 			lines = append(lines, line)
+		}
+		if missing := count - listed; listed > 0 && missing > 0 {
+			// Never let a cut list pass for the whole cart: its sum would be wrong.
+			lines = append(lines, "The list is incomplete: "+plural(missing, "more item is", "more items are")+" not shown")
 		}
 	}
 	if note := strings.TrimSpace(o.GetMessage()); note != "" {
@@ -108,20 +117,141 @@ func plural(n int, one, many string) string {
 	return strconv.Itoa(n) + " " + many
 }
 
-// orderDetails asks WhatsApp for the items of a cart sent to this number. It runs inside the event handler on
-// purpose: the answer arrives on the read loop (responses bypass the handler queue), and waiting keeps the cart ahead
-// of the buyer's next message («сколько будет?») instead of letting that question overtake it.
+// The items come from the query WhatsApp Web itself makes when the seller opens a cart: HTTPS to the catalogue API, not an
+// IQ on the socket. whatsmeow's GetOrderDetails asks the old IQ (fb:thrift_iq), which WhatsApp retired: 501
+// feature-not-implemented on every cart since 16.12.2026. Checked on a real cart on 20.12.2026: names and quantities in
+// 0.6-0.8 s, the seller named by LID or by phone; a shop that hides prices gets null for them. fazer-ai/whatsapp-connector
+// measured the same query first (MIT, internal/engine/whatsmeow/order.go).
+//
+// The document id names the query; the access token is the WhatsApp Web page's own public client token, the same for
+// everyone, and no account credential goes with it. Both are WhatsApp's internals and may change without notice: then the
+// cart keeps its short text and the log says why.
+const (
+	orderQueryDoc   = "26593811266898374"
+	orderQueryToken = "WA|787118555984857|7bb1544a3599aa180ac9a3f7688ba243"
+)
+
+var orderQueryURL = "https://graph.whatsapp.com/graphql/catalog"
+
+var orderQueryClient = &http.Client{}
+
+// orderDetails asks WhatsApp for the items of a cart sent to this number. It runs inside the event handler on purpose:
+// waiting keeps the cart ahead of the buyer's next message («сколько будет?») instead of letting that question overtake
+// it. Every message behind the cart waits too, hence the short timeout.
 func (s *Session) orderDetails(o *waE2E.OrderMessage) *types.OrderDetails {
-	cli := s.Client()
-	if cli == nil || o.GetOrderID() == "" || o.GetToken() == "" {
+	if o.GetOrderID() == "" || o.GetToken() == "" {
 		return nil
+	}
+	seller := o.GetSellerJID()
+	if cli := s.Client(); seller == "" && cli != nil {
+		seller = cli.Store.GetJID().ToNonAD().String()
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), orderDetailsTimeout)
 	defer cancel()
-	d, err := cli.GetOrderDetails(ctx, o.GetOrderID(), o.GetToken())
+	d, err := queryOrder(ctx, seller, o.GetOrderID(), o.GetToken())
 	if err != nil {
 		log.Printf("session %s: order %s details: %v", s.Name, o.GetOrderID(), err)
 		return nil
 	}
 	return d
+}
+
+// queryOrder never puts WhatsApp's answer into an error: it may repeat the query, and the query holds the cart's token.
+func queryOrder(ctx context.Context, seller, id, token string) (*types.OrderDetails, error) {
+	body, err := json.Marshal(map[string]any{
+		"access_token": orderQueryToken, "doc_id": orderQueryDoc, "lang": "en_US",
+		"variables": map[string]any{"request": map[string]any{"order": map[string]any{
+			"jid": seller, "id": id, "token": map[string]string{"sensitive_string_value": token},
+			"image_dimensions": map[string]int{"width": 80, "height": 80}}}}})
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, orderQueryURL, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json")
+	res, err := orderQueryClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("the catalogue answered %d", res.StatusCode)
+	}
+	var answer struct {
+		Data struct {
+			Info struct {
+				Order *struct {
+					Products []struct {
+						ID       string      `json:"id"`
+						Name     string      `json:"name"`
+						Price    orderAmount `json:"price"`
+						Currency string      `json:"currency"`
+						Quantity int         `json:"quantity"`
+						Variant  struct {
+							Properties []orderProperty `json:"variant_properties"`
+						} `json:"variant_info"`
+					} `json:"products"`
+					Price struct {
+						Subtotal orderAmount `json:"subtotal_amount"`
+						Total    orderAmount `json:"total_amount"`
+						Currency string      `json:"currency"`
+					} `json:"price_details"`
+				} `json:"order"`
+			} `json:"xwa_checkout_get_order_info"`
+		} `json:"data"`
+		Errors []struct {
+			Code int `json:"code"`
+		} `json:"errors"`
+	}
+	if json.NewDecoder(io.LimitReader(res.Body, 4<<20)).Decode(&answer) != nil {
+		return nil, errors.New("the catalogue's answer has another shape")
+	}
+	if len(answer.Errors) > 0 {
+		return nil, fmt.Errorf("the catalogue refused the query, code %d", answer.Errors[0].Code)
+	}
+	order := answer.Data.Info.Order
+	if order == nil || len(order.Products) == 0 {
+		return nil, errors.New("the catalogue's answer has no items")
+	}
+	d := &types.OrderDetails{Price: types.OrderPrice{Subtotal: int64(order.Price.Subtotal), Total: int64(order.Price.Total),
+		Currency: order.Price.Currency}}
+	for _, p := range order.Products {
+		var properties []string
+		for _, v := range p.Variant.Properties {
+			if v != "" {
+				properties = append(properties, string(v))
+			}
+		}
+		d.Products = append(d.Products, types.OrderProduct{ID: p.ID, Name: p.Name, Price: int64(p.Price), Currency: p.Currency,
+			Quantity: p.Quantity, VariantInfo: types.VariantInfo{Properties: strings.Join(properties, ", ")}})
+	}
+	return d, nil
+}
+
+// orderAmount reads an amount written as "350000", as 350000 or as null. Anything else is no price: a cart without
+// prices is still a cart.
+type orderAmount int64
+
+func (a *orderAmount) UnmarshalJSON(b []byte) error {
+	n, _ := strconv.ParseInt(strings.Trim(string(b), `"`), 10, 64)
+	*a = orderAmount(n)
+	return nil
+}
+
+// orderProperty is one property of a product's variant, {"name", "value"} or a plain string. No cart with a variant has
+// been seen yet, so an unknown shape is left out and never costs the rest of the cart.
+type orderProperty string
+
+func (v *orderProperty) UnmarshalJSON(b []byte) error {
+	var plain string
+	var pair struct{ Name, Value string }
+	if json.Unmarshal(b, &plain) == nil {
+		*v = orderProperty(plain)
+	} else if json.Unmarshal(b, &pair) == nil && pair.Value != "" {
+		*v = orderProperty(strings.TrimPrefix(pair.Name+": "+pair.Value, ": "))
+	}
+	return nil
 }
